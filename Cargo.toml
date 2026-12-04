@@ -3,7 +3,7 @@ name = "xmip-core-transport-bacnet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-bacnet"
+repository = "https://github.com/xmip-io/xmip-core-transport-bacnet"
 description = "BACnet/IP transport: one BVLC-framed NPDU over UDP is one Stream, ASHRAE 135 Annex J. A xmip-core-transport technology."
 publish.workspace = true
 

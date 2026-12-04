@@ -1,6 +1,6 @@
 # xmip-core-transport-bacnet
 
-BACnet/IP transport: one BVLC-framed NPDU over UDP is one Stream, ASHRAE 135 Annex J. A technology of [xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport).
+BACnet/IP transport: one BVLC-framed NPDU over UDP is one Stream, ASHRAE 135 Annex J. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 A Send Location sends from one socket per address family, bound on its first send and kept by the transport and its clones (`transport::sender::Sender`), so an IPv6 target is reached too; until 2026-09-27 every send bound a new IPv4 socket.
 
@@ -31,4 +31,4 @@ What a Location of this technology is configured with is two `const`s in its `de
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.
