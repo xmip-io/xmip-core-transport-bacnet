@@ -244,6 +244,11 @@ impl Transport for BacnetTransport {
         transport::Waiting::Waits("a read of the socket waits for a datagram")
     }
 
+    /// BACnet/IP speaks over UDP (ASHRAE 135, Annex J).
+    fn listens_over(&self) -> transport::Carrier {
+        transport::Carrier::Udp
+    }
+
     /// One frame, from the socket its open bound and kept: what
     /// arrived between two receives waits in its buffer. A confirmed
     /// request is answered after the receive cycle, Simple-ACK or Error;
@@ -367,6 +372,11 @@ mod tests {
             BacnetTransport::open("0.0.0.0:47808", Applies::Receive, &given).expect("receive");
         assert_eq!(receiving.receive_timeout, Some(Duration::from_secs(2)));
         assert_eq!(receiving.function, UNICAST);
+        assert_eq!(
+            receiving.listens_over(),
+            transport::Carrier::Udp,
+            "BACnet/IP over UDP"
+        );
         let Err(refused) = BacnetTransport::open("0.0.0.0:47808", Applies::Send, &given) else {
             panic!("timeout is a receive setting");
         };
