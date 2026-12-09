@@ -359,17 +359,18 @@ impl Loopback for BacnetTransport {
 mod tests {
     use super::*;
     use transport::payload::edge_payloads;
-    use xcore::settings::{Applies, Given};
+    use xcore::settings::{Applies, Given, given};
 
     #[test]
     fn bacnet_declares_its_settings_and_reads_through_them() {
-        assert_eq!(BacnetTransport::SETTINGS.problems(), Vec::<String>::new());
-        let given = [("broadcast".to_string(), Given::Boolean(true))];
-        let sending = BacnetTransport::open("0.0.0.0:47808", Applies::Send, &given).expect("send");
+        BacnetTransport::SETTINGS.assert_sound();
+        let settings = [("broadcast".to_string(), Given::Boolean(true))];
+        let sending =
+            BacnetTransport::open("0.0.0.0:47808", Applies::Send, &settings).expect("send");
         assert_eq!(sending.function, BROADCAST);
-        let given = [("timeout".to_string(), Given::Text("2s".to_string()))];
+        let settings = [given("timeout", "2s")];
         let receiving =
-            BacnetTransport::open("0.0.0.0:47808", Applies::Receive, &given).expect("receive");
+            BacnetTransport::open("0.0.0.0:47808", Applies::Receive, &settings).expect("receive");
         assert_eq!(receiving.receive_timeout, Some(Duration::from_secs(2)));
         assert_eq!(receiving.function, UNICAST);
         assert_eq!(
@@ -377,7 +378,7 @@ mod tests {
             transport::Carrier::Udp,
             "BACnet/IP over UDP"
         );
-        let Err(refused) = BacnetTransport::open("0.0.0.0:47808", Applies::Send, &given) else {
+        let Err(refused) = BacnetTransport::open("0.0.0.0:47808", Applies::Send, &settings) else {
             panic!("timeout is a receive setting");
         };
         assert!(
