@@ -99,12 +99,10 @@ pub struct Bvlc {
 #[cfg(feature = "default")]
 pub fn frame(function: u8, npdu: &[u8]) -> Result<Vec<u8>> {
     let total = npdu.len() + 4;
-    if total > MAX_DATAGRAM {
-        return Err(protocol_error(
-            "an NPDU over what a BACnet/IP datagram may carry",
-        ));
-    }
-    let length = u16::try_from(total).unwrap_or(0);
+    let length = u16::try_from(total)
+        .ok()
+        .filter(|_| total <= MAX_DATAGRAM)
+        .ok_or_else(|| protocol_error("an NPDU over what a BACnet/IP datagram may carry"))?;
     let mut out = Vec::with_capacity(total);
     out.push(BVLC_TYPE);
     out.push(function);
@@ -135,7 +133,7 @@ pub fn read_frame(datagram: &[u8]) -> Result<Bvlc> {
 }
 
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BacnetTransport {
     bind: String,
     receive_timeout: Option<Duration>,
