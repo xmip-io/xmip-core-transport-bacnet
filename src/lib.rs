@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 // It reads bytes a Party sent: BVLC frames and NPDUs.
-#![warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive as BACnet/IP messages. One BVLC-framed NPDU is one
 //! Stream.
