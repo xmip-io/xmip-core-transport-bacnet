@@ -96,12 +96,10 @@ impl Confirmed {
     /// `resources`, code `other`, which the client may send again.
     #[must_use]
     pub fn answer(&self, verdict: Verdict) -> Vec<u8> {
-        let mut out = vec![VERSION, 0];
-        if let Some(source) = &self.routed_from {
-            out[1] = DESTINATION;
-            out.extend_from_slice(source);
-            out.push(HOP_COUNT);
-        }
+        let mut out = match &self.routed_from {
+            Some(source) => [&[VERSION, DESTINATION][..], source, &[HOP_COUNT]].concat(),
+            None => vec![VERSION, 0],
+        };
         let error = |out: &mut Vec<u8>, class_and_code: &[u8; 4]| {
             out.extend_from_slice(&[ERROR, self.invoke, self.service]);
             out.extend_from_slice(class_and_code);

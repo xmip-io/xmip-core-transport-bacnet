@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// It reads bytes a Party sent: BVLC frames and NPDUs.
+#![warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
 
 //! Streams that arrive as BACnet/IP messages. One BVLC-framed NPDU is one
 //! Stream.
@@ -80,9 +82,12 @@ pub const BROADCAST: u8 = 0x0b;
 /// The largest datagram BACnet/IP allows, header included.
 #[cfg(feature = "default")]
 pub const MAX_DATAGRAM: usize = 1497;
+/// The BVLC header: its type, its function and the datagram's length.
+#[cfg(feature = "default")]
+const HEADER: usize = 4;
 /// The most NPDU one datagram carries: the datagram less the BVLC header.
 #[cfg(feature = "default")]
-pub const MAX_NPDU: usize = MAX_DATAGRAM - 4;
+pub const MAX_NPDU: usize = MAX_DATAGRAM - HEADER;
 
 /// One BVLC frame, split.
 #[cfg(feature = "default")]
@@ -98,17 +103,14 @@ pub struct Bvlc {
 /// An NPDU that with its header exceeds [`MAX_DATAGRAM`].
 #[cfg(feature = "default")]
 pub fn frame(function: u8, npdu: &[u8]) -> Result<Vec<u8>> {
-    let total = npdu.len() + 4;
-    let length = u16::try_from(total)
-        .ok()
-        .filter(|_| total <= MAX_DATAGRAM)
-        .ok_or_else(|| protocol_error("an NPDU over what a BACnet/IP datagram may carry"))?;
-    let mut out = Vec::with_capacity(total);
-    out.push(BVLC_TYPE);
-    out.push(function);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(npdu);
-    Ok(out)
+    let [high, low] = npdu
+        .len()
+        .checked_add(HEADER)
+        .filter(|&total| total <= MAX_DATAGRAM)
+        .and_then(|total| u16::try_from(total).ok())
+        .ok_or_else(|| protocol_error("an NPDU over what a BACnet/IP datagram may carry"))?
+        .to_be_bytes();
+    Ok([&[BVLC_TYPE, function, high, low][..], npdu].concat())
 }
 
 /// Read one BVLC frame from a datagram.
@@ -117,18 +119,18 @@ pub fn frame(function: u8, npdu: &[u8]) -> Result<Vec<u8>> {
 /// Not BACnet/IP, or a length that disagrees with the datagram.
 #[cfg(feature = "default")]
 pub fn read_frame(datagram: &[u8]) -> Result<Bvlc> {
-    if datagram.len() < 4 || datagram[0] != BVLC_TYPE {
+    let Some((&[BVLC_TYPE, function, high, low], npdu)) = datagram.split_first_chunk::<HEADER>()
+    else {
         return Err(protocol_error("a datagram that is not BACnet/IP"));
-    }
-    let length = usize::from(u16::from_be_bytes([datagram[2], datagram[3]]));
-    if length != datagram.len() {
+    };
+    if usize::from(u16::from_be_bytes([high, low])) != datagram.len() {
         return Err(protocol_error(
             "a BVLC length that disagrees with the datagram",
         ));
     }
     Ok(Bvlc {
-        function: datagram[1],
-        npdu: datagram[4..].to_vec(),
+        function,
+        npdu: npdu.to_vec(),
     })
 }
 
@@ -186,10 +188,8 @@ impl BacnetTransport {
     /// Where nothing arrived in time, or what arrived is not BACnet/IP.
     fn receive_frame(socket: &UdpSocket) -> Result<(Bvlc, SocketAddr)> {
         let mut buffer = vec![0u8; MAX_DATAGRAM];
-        let (read, peer) = socket
-            .recv_from(&mut buffer)
-            .map_err(|e| classify("receiving a datagram", &e))?;
-        Ok((read_frame(&buffer[..read])?, peer))
+        let (bytes, peer) = socket::receive_datagram(socket, &mut buffer)?;
+        Ok((read_frame(bytes)?, peer))
     }
 
     /// Take one frame from an already-bound socket, whole. A confirmed
@@ -201,7 +201,7 @@ impl BacnetTransport {
     /// # Errors
     /// Where nothing arrived in time, what arrived is not BACnet/IP, or the
     /// socket could not be held for the answer.
-    pub fn receive_one(&self, socket: &UdpSocket) -> Result<Arrived> {
+    pub fn receive_one(socket: &UdpSocket) -> Result<Arrived> {
         let (bvlc, peer) = Self::receive_frame(socket)?;
         let acknowledgement = match Confirmed::of(&bvlc.npdu) {
             Some(confirmed) => {
@@ -218,7 +218,7 @@ impl BacnetTransport {
             bvlc.npdu,
             acknowledgement,
         )
-        .from_peer(peer))
+        .observing_peer(peer))
     }
 }
 
@@ -253,7 +253,7 @@ impl Transport for BacnetTransport {
     /// anything else is at-most-once ([`AT_MOST_ONCE`]).
     fn receive_up_to(&self, _most: usize) -> Result<Vec<Arrived>> {
         let socket = self.receiving.listener()?;
-        Ok(vec![self.receive_one(socket)?])
+        Ok(vec![Self::receive_one(socket)?])
     }
 
     fn sending(&self) -> transport::Sending {
@@ -316,7 +316,7 @@ impl Reading for BacnetTransport {
             bytes.extend_from_slice(&bvlc.npdu);
             if bvlc.npdu.len() < MAX_NPDU {
                 let origin = format!("bacnet://{peer}?function={:02x}", bvlc.function);
-                return Ok(Taken::new(origin, bytes).from_peer(peer));
+                return Ok(Taken::new(origin, bytes).observing_peer(peer));
             }
         }
     }
@@ -355,6 +355,8 @@ impl Loopback for BacnetTransport {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use transport::payload::edge_payloads;
     use xcore::settings::{Applies, Given};
@@ -396,8 +398,8 @@ mod tests {
         assert_eq!(loopback.round(&long).expect("four datagrams").bytes, long);
         let filled = vec![0x2a; MAX_NPDU * 2];
         assert_eq!(loopback.round(&filled).expect("closed empty").bytes, filled);
-        assert!(loopback.ceiling().is_none());
-        assert!(loopback.refuses(&long).is_none());
+        assert_matches!(loopback.ceiling(), None);
+        assert_matches!(loopback.refuses(&long), None);
     }
 
     /// A Send Location as a node builds it, from its address, sends its one
@@ -434,19 +436,22 @@ mod tests {
     #[test]
     fn a_frame_round_trips_and_a_bad_one_is_refused() {
         let framed = frame(UNICAST, &[0x01, 0x20, 0xff, 0xff, 0x00, 0xff]).expect("frame");
-        assert_eq!(&framed[..4], &[0x81, 0x0a, 0x00, 0x0a]);
+        assert_eq!(framed.first_chunk(), Some(&[0x81, 0x0a, 0x00, 0x0a]));
         let bvlc = read_frame(&framed).expect("bvlc");
         assert_eq!(bvlc.function, UNICAST);
         assert_eq!(bvlc.npdu, [0x01, 0x20, 0xff, 0xff, 0x00, 0xff]);
-        assert!(
-            read_frame(&[0x80, 0x0a, 0x00, 0x04]).is_err(),
+        assert_matches!(
+            read_frame(&[0x80, 0x0a, 0x00, 0x04]),
+            Err(_),
             "not BACnet/IP"
         );
-        assert!(
-            read_frame(&[0x81, 0x0a, 0x00, 0x09, 0x01]).is_err(),
+        assert_matches!(
+            read_frame(&[0x81, 0x0a, 0x00, 0x09, 0x01]),
+            Err(_),
             "length disagrees"
         );
-        assert!(frame(UNICAST, &[0; MAX_DATAGRAM]).is_err(), "too long");
+        assert_matches!(frame(UNICAST, &[0; MAX_DATAGRAM]), Err(_), "too long");
+        assert_matches!(frame(UNICAST, &[0; MAX_NPDU]), Ok(_), "the most");
     }
 
     #[test]
@@ -456,7 +461,7 @@ mod tests {
         BacnetTransport::new("127.0.0.1:0")
             .send(&address, &[0x01, 0x04, 0x00, 0x05, 0x01, 0x0c])
             .expect("sending");
-        let arrived = receiver.receive_one(&socket).expect("receiving");
+        let arrived = BacnetTransport::receive_one(&socket).expect("receiving");
         assert!(arrived.defers(), "a confirmed request's client waits");
         let arrived = arrived.taken().expect("taken");
         assert_eq!(arrived.bytes, [0x01, 0x04, 0x00, 0x05, 0x01, 0x0c]);
@@ -480,7 +485,7 @@ mod tests {
         };
         // Refused: the client is answered a Reject, and does not send again.
         send(&WRITE);
-        let refused = receiver.receive_one(&socket).expect("refused");
+        let refused = BacnetTransport::receive_one(&socket).expect("refused");
         assert!(refused.defers());
         refused
             .refused(transport::Refusal::Unacceptable)
@@ -489,20 +494,23 @@ mod tests {
         assert_eq!(answer.npdu, [0x01, 0x00, 0x60, 0x07, 0x02], "a Reject");
         // Failed: the client is answered Error `resources`, and sends again.
         send(&WRITE);
-        let first = receiver.receive_one(&socket).expect("first");
+        let first = BacnetTransport::receive_one(&socket).expect("first");
         first.failed().expect("failed");
         let (answer, _) = BacnetTransport::receive_frame(&own).expect("answered");
-        assert_eq!(answer.npdu[2], 0x50, "an Error: {:?}", answer.npdu);
-        assert_eq!(answer.npdu[5..], [0x91, 0x03, 0x91, 0x00], "resources");
+        assert_matches!(
+            answer.npdu.as_slice(),
+            [_, _, 0x50, _, _, 0x91, 0x03, 0x91, 0x00],
+            "an Error: resources"
+        );
         // Accepted: the client is answered Simple-ACK.
         send(&WRITE);
-        let again = receiver.receive_one(&socket).expect("again");
+        let again = BacnetTransport::receive_one(&socket).expect("again");
         assert_eq!(again.taken().expect("accepted").bytes, WRITE);
         let (answer, _) = BacnetTransport::receive_frame(&own).expect("answered");
         assert_eq!(answer.npdu, [0x01, 0x00, 0x20, 0x07, 0x0f]);
         // Who-Is: nobody waits.
         send(&[0x01, 0x00, 0x10, 0x08]);
-        let unconfirmed = receiver.receive_one(&socket).expect("who-is");
+        let unconfirmed = BacnetTransport::receive_one(&socket).expect("who-is");
         assert!(
             !unconfirmed.defers(),
             "an unconfirmed request is at-most-once"
