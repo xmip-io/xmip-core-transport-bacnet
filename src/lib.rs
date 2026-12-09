@@ -343,12 +343,11 @@ impl Loopback for BacnetTransport {
     }
 
     fn send_to(&self, address: &str, payload: &[u8]) -> Result<()> {
-        let near_end = self.clone();
-        let (own, _) = near_end.bind()?;
+        let (own, _) = self.bind()?;
         let filled = payload.len().is_multiple_of(MAX_NPDU);
         let close = filled.then_some(&[][..]);
         for npdu in payload.chunks(MAX_NPDU).chain(close) {
-            own.send_to(&frame(near_end.function, npdu)?, address)
+            own.send_to(&frame(self.function, npdu)?, address)
                 .map_err(|e| classify("sending an NPDU", &e))?;
             Self::receive_frame(&own)?;
         }
