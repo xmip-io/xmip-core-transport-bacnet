@@ -41,9 +41,10 @@ const HOP_COUNT: u8 = 0xff;
 /// A confirmed request a client waits on: what its answer needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmed {
-    /// The source network and address the request came from through a
-    /// router, which the answer goes back to.
-    routed_from: Option<(u16, Vec<u8>)>,
+    /// The source network, address length and address the request came
+    /// from through a router, as it carried them: the answer goes back to
+    /// them.
+    routed_from: Option<Vec<u8>>,
     invoke: u8,
     service: u8,
 }
@@ -65,10 +66,10 @@ impl Confirmed {
         }
         let mut routed_from = None;
         if control & SOURCE != 0 {
-            let network = u16::from_be_bytes([*rest.first()?, *rest.get(1)?]);
             let length = usize::from(*rest.get(2)?);
-            routed_from = Some((network, rest.get(3..3 + length)?.to_vec()));
-            rest = rest.get(3 + length..)?;
+            let (source, after) = rest.split_at_checked(3 + length)?;
+            routed_from = Some(source.to_vec());
+            rest = after;
         }
         if control & DESTINATION != 0 {
             rest = rest.get(1..)?; // the hop count
@@ -95,14 +96,10 @@ impl Confirmed {
     /// `resources`, code `other`, which the client may send again.
     #[must_use]
     pub fn answer(&self, verdict: Verdict) -> Vec<u8> {
-        let mut out = vec![VERSION, 0];
-        if let Some((network, address)) = &self.routed_from {
-            out[1] = DESTINATION;
-            out.extend_from_slice(&network.to_be_bytes());
-            out.push(u8::try_from(address.len()).unwrap_or(0));
-            out.extend_from_slice(address);
-            out.push(HOP_COUNT);
-        }
+        let mut out = match &self.routed_from {
+            Some(source) => [&[VERSION, DESTINATION][..], source, &[HOP_COUNT]].concat(),
+            None => vec![VERSION, 0],
+        };
         let error = |out: &mut Vec<u8>, class_and_code: &[u8; 4]| {
             out.extend_from_slice(&[ERROR, self.invoke, self.service]);
             out.extend_from_slice(class_and_code);
