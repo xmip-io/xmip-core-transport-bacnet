@@ -263,6 +263,10 @@ impl Transport for BacnetTransport {
         transport::Sending::Gathered("one BVLC datagram carries the whole body")
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Whole("one BVLC datagram carries the whole body")
+    }
+
     fn send_from(&self, target: &str, outgoing: transport::Outgoing<'_>) -> Result<()> {
         let bytes: &[u8] = &outgoing.gather()?;
         self.sender.send_to(&frame(self.function, bytes)?, target)
